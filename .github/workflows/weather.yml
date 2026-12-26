@@ -1,0 +1,80 @@
+name: Daily Discord Weather
+
+on:
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-weather:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch Open-Meteo & send to Discord
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          CITY_NAME: "Νέα Σμύρνη"
+        run: |
+          set -euo pipefail
+
+          LAT="37.9475"
+          LON="23.7126"
+
+          API_URL="https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=Europe%2FAthens"
+
+          export WEATHER_JSON
+          WEATHER_JSON=$(curl -fsSL "$API_URL")
+
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          data = json.loads(os.environ["WEATHER_JSON"])
+          current = data["current"]
+          daily = data["daily"]
+
+          codes = {
+              0: "Αίθριος ☀️",
+              1: "Κυρίως αίθριος 🌤️",
+              2: "Μερικώς νεφελώδης ⛅",
+              3: "Νεφελώδης ☁️",
+              45: "Ομίχλη 🌫️",
+              48: "Παγωμένη ομίχλη 🌫️",
+              51: "Ασθενές ψιλόβροχο 🌦️",
+              53: "Μέτριο ψιλόβροχο 🌦️",
+              55: "Έντονο ψιλόβροχο 🌦️",
+              61: "Ασθενής βροχή 🌧️",
+              63: "Μέτρια βροχή 🌧️",
+              65: "Ισχυρή βροχή 🌧️",
+              71: "Ασθενής χιονόπτωση ❄️",
+              73: "Μέτρια χιονόπτωση ❄️",
+              75: "Ισχυρή χιονόπτωση ❄️",
+              80: "Μπόρες βροχής 🌦️",
+              95: "Καταιγίδα ⛈️",
+          }
+
+          cond = codes.get(current["weather_code"], "Άγνωστες συνθήκες")
+          payload = {
+              "embeds": [{
+                  "title": f"Ο καιρός σήμερα — {os.environ['CITY_NAME']}",
+                  "description": f"**{cond}**",
+                  "color": 3447003,
+                  "fields": [
+                      {"name": "Τώρα", "value": f"{current['temperature_2m']}°C", "inline": True},
+                      {"name": "Μέγ. / Ελάχ.", "value": f"{daily['temperature_2m_max'][0]}°C / {daily['temperature_2m_min'][0]}°C", "inline": True},
+                      {"name": "Υγρασία", "value": f"{current['relative_humidity_2m']}%", "inline": True},
+                      {"name": "Άνεμος", "value": f"{current['wind_speed_10m']} km/h", "inline": True},
+                  ]
+              }]
+          }
+
+          req = urllib.request.Request(
+              os.environ["WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "GitHubActionsWeatherBot/1.0",
+              },
+              method="POST"
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print("Discord status:", resp.status)
+          PY

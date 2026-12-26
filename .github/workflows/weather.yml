@@ -2,6 +2,8 @@ name: Daily Discord Weather
 
 on:
   schedule:
+    # 07:00 UTC = 09:00 ώρα Ελλάδας (χειμερινή ώρα EET)
+    # Το καλοκαίρι (EEST) άλλαξέ το σε '0 6 * * *'
     - cron: '0 7 * * *'
   workflow_dispatch:
 
@@ -12,24 +14,21 @@ jobs:
       - name: Fetch Open-Meteo & send to Discord
         env:
           WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          CITY_NAME: "Νέα Σμύρνη"
         run: |
           set -euo pipefail
 
-          LAT="37.9475"
-          LON="23.7126"
-
-          API_URL="https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=Europe%2FAthens"
-
-          export WEATHER_JSON
-          WEATHER_JSON=$(curl -fsSL "$API_URL")
-
           python3 - <<'PY'
-          import json, os, urllib.request
+          import json, os, urllib.request, urllib.parse
 
-          data = json.loads(os.environ["WEATHER_JSON"])
-          current = data["current"]
-          daily = data["daily"]
+          cities = [
+              ("Αθήνα (Νέα Σμύρνη)", 37.9475, 23.7126),
+              ("Θεσσαλονίκη", 40.6401, 22.9444),
+              ("Πάτρα", 38.2466, 21.7346),
+              ("Ηράκλειο", 35.3387, 25.1442),
+              ("Λάρισα", 39.6390, 22.4191),
+              ("Ιωάννινα", 39.6650, 20.8537),
+              ("Ρόδος", 36.4349, 28.2176),
+          ]
 
           codes = {
               0: "Αίθριος ☀️",
@@ -38,43 +37,61 @@ jobs:
               3: "Νεφελώδης ☁️",
               45: "Ομίχλη 🌫️",
               48: "Παγωμένη ομίχλη 🌫️",
-              51: "Ασθενές ψιλόβροχο 🌦️",
+              51: "Ψιλόβροχο 🌦️",
               53: "Μέτριο ψιλόβροχο 🌦️",
               55: "Έντονο ψιλόβροχο 🌦️",
               61: "Ασθενής βροχή 🌧️",
               63: "Μέτρια βροχή 🌧️",
               65: "Ισχυρή βροχή 🌧️",
-              71: "Ασθενής χιονόπτωση ❄️",
-              73: "Μέτρια χιονόπτωση ❄️",
-              75: "Ισχυρή χιονόπτωση ❄️",
-              80: "Μπόρες βροχής 🌦️",
+              71: "Χιονόπτωση ❄️",
+              80: "Μπόρες 🌦️",
               95: "Καταιγίδα ⛈️",
           }
 
-          cond = codes.get(current["weather_code"], "Άγνωστες συνθήκες")
-          payload = {
-              "embeds": [{
-                  "title": f"Ο καιρός σήμερα — {os.environ['CITY_NAME']}",
-                  "description": f"**{cond}**",
+          embeds = []
+          for name, lat, lon in cities:
+              params = urllib.parse.urlencode({
+                  "latitude": lat,
+                  "longitude": lon,
+                  "current": "temperature_2m,weather_code,wind_speed_10m",
+                  "daily": "temperature_2m_max,temperature_2m_min",
+                  "timezone": "Europe/Athens",
+              })
+              url = f"https://api.open-meteo.com/v1/forecast?{params}"
+              with urllib.request.urlopen(url, timeout=15) as r:
+                  data = json.loads(r.read().decode("utf-8"))
+
+              cur = data["current"]
+              day = data["daily"]
+              cond = codes.get(cur["weather_code"], "Άγνωστες συνθήκες")
+
+              embeds.append({
+                  "title": f"{name} — {cond}",
                   "color": 3447003,
                   "fields": [
-                      {"name": "Τώρα", "value": f"{current['temperature_2m']}°C", "inline": True},
-                      {"name": "Μέγ. / Ελάχ.", "value": f"{daily['temperature_2m_max'][0]}°C / {daily['temperature_2m_min'][0]}°C", "inline": True},
-                      {"name": "Υγρασία", "value": f"{current['relative_humidity_2m']}%", "inline": True},
-                      {"name": "Άνεμος", "value": f"{current['wind_speed_10m']} km/h", "inline": True},
+                      {"name": "Τώρα", "value": f"{cur['temperature_2m']}°C", "inline": True},
+                      {"name": "Μέγ./Ελάχ.", "value": f"{day['temperature_2m_max'][0]}°C / {day['temperature_2m_min'][0]}°C", "inline": True},
+                      {"name": "Άνεμος", "value": f"{cur['wind_speed_10m']} km/h", "inline": True},
                   ]
-              }]
-          }
+              })
 
-          req = urllib.request.Request(
-              os.environ["WEBHOOK_URL"],
-              data=json.dumps(payload).encode("utf-8"),
-              headers={
-                  "Content-Type": "application/json",
-                  "User-Agent": "GitHubActionsWeatherBot/1.0",
-              },
-              method="POST"
-          )
-          with urllib.request.urlopen(req, timeout=15) as resp:
-              print("Discord status:", resp.status)
+          # Το Discord δέχεται έως 10 embeds ανά μήνυμα
+          for i in range(0, len(embeds), 10):
+              payload = {
+                  "content": "🇬🇷 **Καιρός Ελλάδας**" if i == 0 else None,
+                  "embeds": embeds[i:i+10],
+              }
+              payload = {k: v for k, v in payload.items() if v is not None}
+
+              req = urllib.request.Request(
+                  os.environ["WEBHOOK_URL"],
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={
+                      "Content-Type": "application/json",
+                      "User-Agent": "GitHubActionsWeatherBot/1.0",
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  print(f"Batch {i//10 + 1} status:", resp.status)
           PY

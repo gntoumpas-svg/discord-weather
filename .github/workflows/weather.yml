@@ -2,9 +2,10 @@ name: Daily Discord Weather
 
 on:
   schedule:
-    # 07:00 UTC = 09:00 ώρα Ελλάδας (χειμερινή ώρα EET)
-    # Το καλοκαίρι (EEST) άλλαξέ το σε '0 6 * * *'
-    - cron: '0 7 * * *'
+    # Χειμερινή ώρα Ελλάδας (EET = UTC+2)
+    - cron: '0 7 * * *'   # ~09:00 Ελλάδας
+    - cron: '0 12 * * *'  # ~14:00 Ελλάδας
+    - cron: '0 18 * * *'  # ~20:00 Ελλάδας
   workflow_dispatch:
 
 jobs:
@@ -19,6 +20,19 @@ jobs:
 
           python3 - <<'PY'
           import json, os, urllib.request, urllib.parse
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          now = datetime.now(ZoneInfo("Europe/Athens"))
+          hour = now.hour
+          if hour < 12:
+              label = "🌅 Πρωινή ενημέρωση"
+          elif hour < 18:
+              label = "☀️ Μεσημεριανή ενημέρωση"
+          else:
+              label = "🌙 Βραδινή ενημέρωση"
+
+          header = f"🇬🇷 **Καιρός Ελλάδας — {label} ({now.strftime('%H:%M')})**"
 
           cities = [
               ("Αθήνα (Νέα Σμύρνη)", 37.9475, 23.7126),
@@ -75,10 +89,9 @@ jobs:
                   ]
               })
 
-          # Το Discord δέχεται έως 10 embeds ανά μήνυμα
           for i in range(0, len(embeds), 10):
               payload = {
-                  "content": "🇬🇷 **Καιρός Ελλάδας**" if i == 0 else None,
+                  "content": header if i == 0 else None,
                   "embeds": embeds[i:i+10],
               }
               payload = {k: v for k, v in payload.items() if v is not None}

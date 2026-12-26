@@ -1,0 +1,89 @@
+name: Daily Discord News
+
+on:
+  schedule:
+    # Χειμερινή ώρα Ελλάδας (EET = UTC+2)
+    - cron: '15 7 * * *'   # ~09:15 Ελλάδας
+    - cron: '15 12 * * *'  # ~14:15 Ελλάδας
+    - cron: '15 18 * * *'  # ~20:15 Ελλάδας
+  workflow_dispatch:
+
+jobs:
+  send-news:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch RSS news & send to Discord
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_NEWS_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import json, os, urllib.request, xml.etree.ElementTree as ET
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          now = datetime.now(ZoneInfo("Europe/Athens"))
+          hour = now.hour
+          if hour < 12:
+              label = "🌅 Πρωινές ειδήσεις"
+          elif hour < 18:
+              label = "☀️ Μεσημεριανές ειδήσεις"
+          else:
+              label = "🌙 Βραδινές ειδήσεις"
+
+          FEEDS = [
+              ("🇬🇷 Ελλάδα (ΕΡΤ)", "https://www.ertnews.gr/feed/", 3447003),
+              ("🌍 Εξωτερικό (BBC World)", "https://feeds.bbci.co.uk/news/world/rss.xml", 15158332),
+          ]
+
+          def fetch_items(url, limit=5):
+              req = urllib.request.Request(
+                  url,
+                  headers={"User-Agent": "Mozilla/5.0 GitHubActionsNewsBot/1.0"},
+              )
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  xml_data = r.read()
+              root = ET.fromstring(xml_data)
+              items = []
+              for item in root.findall(".//item")[:limit]:
+                  title = (item.findtext("title") or "").strip()
+                  link = (item.findtext("link") or "").strip()
+                  if title and link:
+                      items.append((title, link))
+              return items
+
+          embeds = []
+          for section_name, feed_url, color in FEEDS:
+              try:
+                  items = fetch_items(feed_url, limit=5)
+                  if items:
+                      desc = "\n".join(f"• [{t}]({l})" for t, l in items)
+                  else:
+                      desc = "Δεν βρέθηκαν πρόσφατες ειδήσεις."
+              except Exception as e:
+                  desc = f"Σφάλμα φόρτωσης πηγής ({e})."
+
+              embeds.append({
+                  "title": section_name,
+                  "description": desc,
+                  "color": color,
+              })
+
+          payload = {
+              "content": f"📰 **{label} ({now.strftime('%H:%M')})**",
+              "embeds": embeds,
+          }
+
+          req = urllib.request.Request(
+              os.environ["WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "GitHubActionsNewsBot/1.0",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=15) as resp:
+              print("Discord status:", resp.status)
+          PY
